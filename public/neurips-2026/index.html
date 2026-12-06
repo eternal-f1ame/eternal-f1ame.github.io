@@ -109,7 +109,10 @@
   .days b{font-size:1rem;font-weight:750}
   .days button[aria-pressed=true]{background:#f3eff1;border-color:#f3eff1}
   .days button[aria-pressed=true] .wd,.days button[aria-pressed=true] b{color:#1d1a1c}
-  .days button.today::after{content:"";position:absolute;top:0.25rem;right:0.3125rem;width:0.4375rem;height:0.4375rem;border-radius:50%;background:var(--accent)}
+  .days button.all b{font-size:0.9375rem}
+  .days button.none .wd,.days button.none b{opacity:.42}
+  .days button.none[aria-pressed=true] .wd,.days button.none[aria-pressed=true] b{opacity:1}
+  .days button.today,.days button.today[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}   /* today: a green ring, which stays clear of the label at any width */
   .tools{flex:0 0 auto;padding:0 var(--pad) 0.5rem;border-bottom:1px solid var(--line)}
   .search{width:100%;height:var(--tap);border-radius:0.625rem;border:1px solid var(--line);background:var(--panel);padding:0 0.75rem;font-size:1rem}
   .search::placeholder{color:var(--dim)}
@@ -634,7 +637,7 @@
   const pins=[...document.querySelectorAll('.pin')];
 
   /* ---------- state ---------- */
-  let tab='all', day=0, q='', grp='', roomF='', focusId=null, selLoc=null, confirmClear=false, copied='', started=false;
+  let tab='all', day=0, mineDay=-1, q='', grp='', roomF='', focusId=null, selLoc=null, confirmClear=false, copied='', started=false;   // mineDay: -1 shows every day in My Events
   let T={di:-1,m:0};
   let canStore=true, mine=new Set();
   function loadMine(){ try{ let ids=[]; [KEY,OLDKEY].forEach(k=>{ const v=JSON.parse(localStorage.getItem(k)||'[]'); if(Array.isArray(v)) ids=ids.concat(v) });
@@ -736,9 +739,10 @@
     return true;
   }
   const schedList=()=>E.filter(matches);
-  const myList=()=>E.filter(e=>mine.has(e.id));
-  const navList=()=>tab==='mine'?myList():tab==='all'?schedList():(mine.size?myList():E.filter(e=>e.d===day));
-  const clashes=e=>LOG[e.k]?[]:myList().filter(o=>o!==e&&o.d===e.d&&!LOG[o.k]&&o.s<e.e&&e.s<o.e);
+  const myAll=()=>E.filter(e=>mine.has(e.id));
+  const myList=()=>mineDay<0?myAll():myAll().filter(e=>e.d===mineDay);   // what My Events shows
+  const navList=()=>tab==='mine'?myList():tab==='all'?schedList():(mine.size?myAll():E.filter(e=>e.d===day));
+  const clashes=e=>LOG[e.k]?[]:myAll().filter(o=>o!==e&&o.d===e.d&&!LOG[o.k]&&o.s<e.e&&e.s<o.e);
   const short=t=>{const s=t.split(':')[0]; return s.length>34?s.slice(0,32)+'…':s};
   const link=e=>/^\d+$/.test(e.id)?'<a href="'+SRC+e.id+'" target="_blank" rel="noopener">Event page on neurips.cc</a>'
     :'<a href="'+SRC+'loc/sydney/day/12/'+DAYS[e.d].n+'" target="_blank" rel="noopener">Official schedule for '+DAYS[e.d].name+'</a>';
@@ -810,8 +814,11 @@
       '<p>My Events is saved only in this browser on this device. Nothing is sent anywhere.</p></div>';
   }
   function renderDays(){
-    daysEl.hidden=tab==='mine';
-    daysEl.innerHTML=DAYS.map((d,i)=>'<button data-day="'+i+'" aria-pressed="'+(i===day)+'" class="'+(i===T.di?'today':'')+'" aria-label="'+d.name+', '+d.label+(i===T.di?', today':'')+'"><span class="wd">'+d.wd+'</span><b>'+d.n+'</b></button>').join('');
+    const onMine=tab==='mine', saved=onMine?DAYS.map((d,i)=>myAll().filter(e=>e.d===i).length):[];
+    daysEl.hidden=onMine&&!mine.size;
+    daysEl.setAttribute('aria-label',onMine?'Filter My Events by day':'Day');
+    daysEl.innerHTML=(onMine?'<button data-day="-1" class="all" aria-pressed="'+(mineDay<0)+'" aria-label="All days, '+mine.size+' saved"><b>All</b></button>':'')+
+      DAYS.map((d,i)=>'<button data-day="'+i+'" aria-pressed="'+(onMine?i===mineDay:i===day)+'" class="'+(i===T.di?'today':'')+(onMine&&!saved[i]?' none':'')+'" aria-label="'+d.name+', '+(onMine?saved[i]+' saved':d.label)+(i===T.di?', today':'')+'"><span class="wd">'+d.wd+'</span><b>'+d.n+'</b></button>').join('');
   }
   function renderChips(){
     const pool=E.filter(e=>q?true:e.d===day), have=GROUPS.filter(g=>pool.some(e=>g[2].includes(e.k)));
@@ -822,6 +829,7 @@
     document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab));
     cntEl.textContent=mine.size||'';
     tools.hidden=tab!=='all';
+    if(!mine.size) mineDay=-1;
     renderDays(); renderChips();
     const used=new Set(E.filter(e=>e.d===day).map(e=>e.loc));
     pins.forEach(p=>p.classList.toggle('idle',!used.has(p.dataset.loc)&&p.dataset.loc!==selLoc));
@@ -836,13 +844,16 @@
       else if(roomF&&!q&&!grp) h+='<div class="empty"><b>Nothing listed here on '+D.name+'</b>Pick another day above, or see every room.</div>';
       else h+='<div class="empty"><b>No events match</b>Try a different word, or clear the filters.<p><button class="btn" data-act="reset">Clear search and filters</button></p></div>';
     } else if(tab==='mine'){
-      const items=myList();
-      if(!items.length){
+      if(!mine.size) mineDay=-1;
+      const items=myList(), total=mine.size, MD=mineDay<0?null:DAYS[mineDay];
+      if(!total){
         h='<div class="empty"><b>No events yet</b>Tap the star '+STAR+' next to any event to add it here.<p><button class="btn" data-act="goall">Browse the schedule</button></p></div>';
       } else {
-        h='<div class="bar"><span class="grow">'+items.length+' saved in this browser</span>'+
-          (confirmClear?'<span>Remove all '+items.length+'?</span><button class="btn danger" data-act="clearyes">Remove</button><button class="btn" data-act="clearno">Keep</button>'
-            :'<button class="btn" data-act="copy">'+(copied||'Copy as text')+'</button><button class="btn" data-act="clear">Clear</button>')+'</div>'+grouped(items,true,true);
+        h='<div class="bar"><span class="grow">'+(MD?items.length+' of '+total+' saved · '+MD.name:total+' saved in this browser')+'</span>'+
+          (confirmClear?'<span>Remove all '+total+' saved events?</span><button class="btn danger" data-act="clearyes">Remove</button><button class="btn" data-act="clearno">Keep</button>'
+            :(items.length?'<button class="btn" data-act="copy">'+(copied||'Copy as text')+'</button>':'')+'<button class="btn" data-act="clear">Clear all</button>')+'</div>'+
+          (items.length?grouped(items,true,!MD)
+            :'<div class="empty"><b>Nothing saved for '+MD.name+'</b>Star sessions in the schedule to add them here.<p><button class="btn" data-act="goday">Browse '+MD.name+'</button> <button class="btn" data-act="mineall">Show all days</button></p></div>');
       }
       h+='<p class="note">'+(canStore?'Your list is stored only in this browser on this device. It does not sync, and clearing site data removes it.'
         :'This browser is not letting the page save data, so your list lasts only until you close this page.')+'</p>';
@@ -887,6 +898,7 @@
   function setTab(t,push){ tab=t; confirmClear=false; copied=''; render(); list.scrollTop=0;
     if(push){ try{ history.replaceState(null,'','#'+({all:'schedule',mine:'my-events',venue:'venue'})[t]) }catch(e){} } }
   function setDay(n){ day=n; roomF=''; focusId=null; selectPin(null); render(); list.scrollTop=0; showHome() }
+  function setMineDay(n){ mineDay=n; confirmClear=false; copied=''; focusId=null; selectPin(null); if(n>=0) day=n; render(); list.scrollTop=0; if(n>=0) showHome() }
   function showPlace(k){ roomF=k; focusId=null; if(size==='max') snap('mid'); selectPin(k,true); zoomTo(k); q=''; qEl.value=''; grp=''; setTab('all',true) }
 
   /* ---------- events ---------- */
@@ -899,7 +911,7 @@
     else if(selLoc){ selectPin(selLoc,true); zoomTo(selLoc) } });
   pins.forEach(p=>p.addEventListener('click',e=>{ e.stopPropagation(); showPlace(p.dataset.loc) }));
   document.querySelector('.tabs').addEventListener('click',e=>{ const b=e.target.closest('[data-tab]'); if(b){ setTab(b.dataset.tab,true); if(size==='min') snap('mid') } });
-  daysEl.addEventListener('click',e=>{ const b=e.target.closest('[data-day]'); if(b) setDay(+b.dataset.day) });
+  daysEl.addEventListener('click',e=>{ const b=e.target.closest('[data-day]'); if(!b) return; if(tab==='mine') setMineDay(+b.dataset.day); else setDay(+b.dataset.day) });
   chips.addEventListener('click',e=>{ const b=e.target.closest('[data-k]'); if(b){ grp=b.dataset.k; render(); list.scrollTop=0 } });
   qEl.addEventListener('input',()=>{ q=qEl.value.trim(); render(); list.scrollTop=0 });
   qEl.addEventListener('focus',()=>{ if(size!=='max'&&!sideQ.matches) snap('max') });
@@ -912,9 +924,11 @@
       if(k==='allrooms'){ roomF=''; selectPin(null); render() }
       else if(k==='reset'){ q=''; qEl.value=''; grp=''; roomF=''; selectPin(null); render() }
       else if(k==='goall') setTab('all',true);
+      else if(k==='mineall') setMineDay(-1);
+      else if(k==='goday'){ day=mineDay; roomF=''; q=''; qEl.value=''; grp=''; setTab('all',true) }
       else if(k==='clear'){ confirmClear=true; render() }
       else if(k==='clearno'){ confirmClear=false; render() }
-      else if(k==='clearyes'){ mine.clear(); saveMine(); confirmClear=false; focusId=null; render() }
+      else if(k==='clearyes'){ mine.clear(); saveMine(); mineDay=-1; confirmClear=false; focusId=null; render() }
       else if(k==='copy'){ let txt='My NeurIPS 2026 schedule · ICC Sydney', last=-1;
         myList().forEach(x=>{ if(x.d!==last){ txt+='\n\n'+DAYS[x.d].name; last=x.d } txt+='\n'+hhmm(x.s)+' – '+hhmm(x.e)+' · '+x.title+' · '+x.room+(place(x).lvl?' ('+place(x).lvl+')':'') });
         const done=ok=>{ copied=ok?'Copied':'Copy not allowed here'; render(); setTimeout(()=>{ copied=''; if(tab==='mine') render() },2000) };
